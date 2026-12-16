@@ -1,0 +1,10 @@
+AgentTalk Omarchy builds on earlier open-source voice and desktop experiments.
+
+TECHO5, https://github.com/HuskerMinion/techo5 (MIT License)
+  Copyright (c) 2026 TECHO5 contributors.
+  Original voice-assistant experiment lineage from which the AgentTalk
+  desktop integration evolved.
+
+Quickshell, https://quickshell.outfoxxed.me/ (LGPL-3.0-only)
+  External runtime used to render the Wayland layer-shell overlay on Hyprland.
+  Not vendored in this repository.
