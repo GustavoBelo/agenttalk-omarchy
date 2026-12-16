@@ -73,15 +73,15 @@ accepted.
 ## Built-in simulator
 
 Before `agenttalk-voice` is installed, you can validate the exact same contract
-using the built-in simulator:
+using the built-in Rust simulator:
 
 ```sh
 # Terminal mode (human-readable)
-python3 -m agenttalk_omarchy.simulator
+./target/release/agenttalk-overlay --simulate-engine
 
 # JSONL mode (same stdout format as agenttalk-voice --events jsonl)
-python3 -m agenttalk_omarchy.simulator --events jsonl --cycles 1
+./target/release/agenttalk-overlay --simulate-engine --events jsonl --cycles 1
 
 # Controlled by the Quickshell overlay
-./bin/agenttalk-overlay --toggle --simulate
+./target/release/agenttalk-overlay --toggle --simulate
 ```

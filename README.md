@@ -1,8 +1,8 @@
 # agenttalk-omarchy
 
-Wayland/Hyprland floating orb overlay, shortcut integration, and audio-ducking
-session controller for [AgentTalk](https://github.com/GustavoBelo/agenttalk-omarchy)
-on Omarchy.
+Wayland/Hyprland floating orb overlay, shortcut integration, and Rust
+audio-ducking session controller for
+[AgentTalk](https://github.com/GustavoBelo/agenttalk-omarchy) on Omarchy.
 
 ## Features
 
@@ -10,6 +10,8 @@ on Omarchy.
   Hyprland monitor on `WlrLayer.Overlay` without stealing keyboard focus,
   showing live session states (`starting`, `listening`, `processing`,
   `speaking`, `authorize`, `error`, `closing`).
+- **Native Rust controller (`agenttalk-overlay`):** instant hotkey startup,
+  memory safety, and zero Python runtime dependency.
 - **Same executable as the terminal:** controls `agenttalk-voice --events jsonl`
   directly (or any command set in `AGENTTALK_VOICE_CMD`), with a built-in
   `--simulate` mode for local validation.
@@ -23,38 +25,44 @@ on Omarchy.
 
 - Hyprland + Omarchy
 - `quickshell` (`qs`)
-- Python 3.10+ (standard library only)
+- Rust toolchain (`cargo` / `rustc`) to build from source
 - `pactl` (optional, for playback ducking)
 - `agenttalk-voice` (optional when using `--simulate`)
+
+## Build
+
+```sh
+cargo build --release
+```
 
 ## Quick manual validation (without touching your Super+E binding)
 
 ```sh
 # 1. Start the overlay in simulation mode
-./bin/agenttalk-overlay --toggle --simulate
+./target/release/agenttalk-overlay --toggle --simulate
 
 # 2. Check live state via Quickshell IPC
-./bin/agenttalk-overlay --status
+./target/release/agenttalk-overlay --status
 
 # 3. Toggle it off cleanly
-./bin/agenttalk-overlay --toggle
+./target/release/agenttalk-overlay --toggle
 ```
 
-To test the simulator in a terminal directly:
+To test the built-in simulator in a terminal directly:
 
 ```sh
-PYTHONPATH=src python3 -m agenttalk_omarchy.simulator --cycles 1
+./target/release/agenttalk-overlay --simulate-engine --cycles 1
 ```
 
 To point the overlay at a real `agenttalk-voice` executable:
 
 ```sh
-AGENTTALK_VOICE_CMD="agenttalk-voice --events jsonl" ./bin/agenttalk-overlay --toggle
+AGENTTALK_VOICE_CMD="agenttalk-voice --events jsonl" ./target/release/agenttalk-overlay --toggle
 ```
 
 ## Reversible installation
 
-Install the executable and QML assets into `~/.local/bin` and
+Build and install the binary and QML overlay into `~/.local/bin` and
 `~/.local/share/agenttalk-omarchy` without modifying Hyprland bindings:
 
 ```sh

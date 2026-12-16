@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd)"
+
 PREFIX_BIN="${XDG_BIN_HOME:-$HOME/.local/bin}"
 PREFIX_SHARE="${XDG_DATA_HOME:-$HOME/.local/share}/agenttalk-omarchy"
 HYPR_BINDINGS="${AGENTTALK_HYPR_BINDINGS:-${XDG_CONFIG_HOME:-$HOME/.config}/hypr/bindings.lua}"
@@ -38,6 +41,33 @@ run_cmd() {
   fi
 }
 
+find_helper() {
+  for candidate in \
+    "$PREFIX_SHARE/bin/agenttalk-overlay" \
+    "$PREFIX_BIN/agenttalk-overlay" \
+    "${AGENTTALK_OVERLAY_BIN_SRC:-}" \
+    "$REPO_ROOT/target/release/agenttalk-overlay" \
+    "$REPO_ROOT/target/debug/agenttalk-overlay"; do
+    if [[ -n "$candidate" && -x "$candidate" ]]; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+
+if [[ -f "$HYPR_BINDINGS" ]]; then
+  if helper="$(find_helper)"; then
+    unbind_args=(--unbind-hypr "$HYPR_BINDINGS")
+    if [[ "$DRY_RUN" -eq 1 ]]; then
+      unbind_args+=(--dry-run)
+    fi
+    "$helper" "${unbind_args[@]}"
+  else
+    echo "Warning: agenttalk-overlay binary not found; cannot restore $HYPR_BINDINGS automatically." >&2
+  fi
+fi
+
 if [[ -L "$PREFIX_BIN/agenttalk-overlay" ]]; then
   target="$(readlink -f "$PREFIX_BIN/agenttalk-overlay" 2>/dev/null || true)"
   if [[ "$target" == "$PREFIX_SHARE/bin/agenttalk-overlay" || -z "$target" ]]; then
@@ -47,49 +77,6 @@ fi
 
 if [[ -d "$PREFIX_SHARE" ]]; then
   run_cmd rm -rf "$PREFIX_SHARE"
-fi
-
-if [[ -f "$HYPR_BINDINGS" ]]; then
-  python3 - "$HYPR_BINDINGS" "$DRY_RUN" <<'PY'
-from pathlib import Path
-import re
-import sys
-
-bindings_path = Path(sys.argv[1])
-dry_run = sys.argv[2] == "1"
-
-START = "-- >>> agenttalk-omarchy >>>"
-END = "-- <<< agenttalk-omarchy <<<"
-REPLACED_PREFIX = "-- [agenttalk-omarchy-replaced] "
-
-original = bindings_path.read_text(encoding="utf-8")
-updated = re.sub(
-    rf"\n*{re.escape(START)}\n.*?{re.escape(END)}\n*",
-    "\n",
-    original,
-    flags=re.DOTALL,
-)
-
-restored_lines = []
-for line in updated.splitlines():
-    if line.startswith(REPLACED_PREFIX):
-        restored_lines.append(line.removeprefix(REPLACED_PREFIX))
-    else:
-        restored_lines.append(line)
-
-new_content = "\n".join(restored_lines).rstrip("\n") + ("\n" if restored_lines else "")
-
-if new_content == original:
-    print(f"No managed agenttalk-omarchy block found in {bindings_path}.")
-    raise SystemExit(0)
-
-if dry_run:
-    print(f"[dry-run] restore {bindings_path}")
-    raise SystemExit(0)
-
-bindings_path.write_text(new_content, encoding="utf-8")
-print(f"Restored {bindings_path}.")
-PY
 fi
 
 echo "Uninstalled agenttalk-omarchy."

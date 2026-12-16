@@ -82,7 +82,7 @@ ShellRoot {
 
     Process {
         id: engine
-        command: [Quickshell.shellDir + "/../bin/agenttalk-overlay", "--run"]
+        command: [Quickshell.env("AGENTTALK_OVERLAY_BIN") || (Quickshell.shellDir + "/../bin/agenttalk-overlay"), "--run"]
         running: Quickshell.env("AGENTTALK_OVERLAY_PREVIEW") !== "1"
         stdout: SplitParser {
             onRead: line => {
