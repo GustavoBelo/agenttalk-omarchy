@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import Quickshell
 import Quickshell.Hyprland
@@ -281,8 +283,17 @@ ShellRoot {
                         Rectangle { height: parent.height; radius: 2; width: root.creditCap > 0 && root.creditRemaining !== null ? parent.width * Math.max(0, Math.min(1, root.creditRemaining / root.creditCap)) : 0; color: root.creditRemaining < 1.5 ? "#e8a94f" : "#5edac5" }
                     }
                     Text {
-                        width: parent.width; visible: root.fallbackReason === "gemini_credit_cap_reached"
-                        text: root.usePortuguese ? "Crédito Gemini esgotado; motor alternativo ativo." : "Gemini credit exhausted; fallback active."
+                        width: parent.width
+                        visible: root.fallbackReason === "gemini_credit_cap_reached"
+                            || root.fallbackReason === "vertex_trial_expired"
+                            || root.fallbackReason === "vertex_credit_cap_reached"
+                        text: root.usePortuguese
+                            ? (root.fallbackReason === "vertex_trial_expired"
+                                ? "Período de teste Vertex encerrado; motor alternativo ativo."
+                                : "Crédito Gemini/Vertex esgotado; motor alternativo ativo.")
+                            : (root.fallbackReason === "vertex_trial_expired"
+                                ? "Vertex trial expired; fallback active."
+                                : "Gemini/Vertex credit exhausted; fallback active.")
                         color: "#e8a94f"; font.pixelSize: 10; wrapMode: Text.WordWrap
                     }
                     Row {

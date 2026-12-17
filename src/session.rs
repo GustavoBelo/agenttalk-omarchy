@@ -290,9 +290,14 @@ fn update_voice_config(path: &Path, command: &ControlCommand) -> Result<(), Stri
         .as_object_mut()
         .ok_or("Voice config section must be an object")?
         .insert(key.into(), command.value.clone().into());
-    let dir = path.parent().ok_or("Invalid voice config path")?;
+    let target_path = if path.is_symlink() {
+        fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    } else {
+        path.to_path_buf()
+    };
+    let dir = target_path.parent().ok_or("Invalid voice config path")?;
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let mode = fs::metadata(path)
+    let mode = fs::metadata(&target_path)
         .map(|m| m.permissions().mode() & 0o777)
         .unwrap_or(0o600);
     let contents = serde_json::to_vec_pretty(&config).map_err(|e| e.to_string())?;
@@ -318,7 +323,7 @@ fn update_voice_config(path: &Path, command: &ControlCommand) -> Result<(), Stri
             file.write_all(&contents)?;
             file.write_all(b"\n")?;
             file.sync_all()?;
-            fs::rename(&temp, path)
+            fs::rename(&temp, &target_path)
         })();
         if result.is_err() {
             let _ = fs::remove_file(&temp);
@@ -334,10 +339,11 @@ fn forward_controls(reader: impl BufRead, mut writer: impl Write, config_path: &
         let Some(command) = ControlCommand::parse(&line) else {
             continue;
         };
-        if let Err(error) = update_voice_config(config_path, &command)
-            .and_then(|()| command.write_jsonl(&mut writer).map_err(|e| e.to_string()))
-        {
-            eprintln!("AgentTalk control failed: {error}");
+        if let Err(error) = update_voice_config(config_path, &command) {
+            eprintln!("AgentTalk config persist failed: {error}");
+        }
+        if let Err(error) = command.write_jsonl(&mut writer) {
+            eprintln!("AgentTalk control forward failed: {error}");
         }
     }
 }
