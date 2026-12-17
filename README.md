@@ -1,18 +1,26 @@
 # agenttalk-omarchy
 
-Wayland/Hyprland floating orb overlay, shortcut integration, and Rust
-audio-ducking session controller for
-[AgentTalk](https://github.com/GustavoBelo/agenttalk-omarchy) on Omarchy.
+Wayland/Hyprland floating voice orb, shortcut integration, and Rust
+audio-ducking session controller for [AgentTalk](https://github.com/GustavoBelo/agenttalk-gateway)
+on Omarchy.
 
 ## Features
 
 - **Floating Quickshell overlay (`overlay/shell.qml`):** anchors to the focused
-  Hyprland monitor on `WlrLayer.Overlay` without stealing keyboard focus,
-  showing live session states (`starting`, `listening`, `processing`,
-  `speaking`, `authorize`, `error`, `closing`).
+  Hyprland monitor on `WlrLayer.Overlay` without stealing keyboard focus
+  (`WlrKeyboardFocus.None`), showing live session states (`starting`,
+  `listening`, `processing`, `speaking`, `authorize`, `error`, `closing`).
+- **Live engine badge & expandable drawer:** compact micro-pill below the orb
+  showing the active voice engine and remaining Gemini/Vertex credit
+  (`Gemini · $X.XX`, `GPT-Live`, or `Local · <worker>`). Clicking it opens a
+  mini-drawer to switch engines (`Auto | Gemini | GPT-Live | Local`) and STT
+  worker location (`Auto | Local | Omarchy | Mac`) live over `stdin` while
+  updating `voice.json` atomically.
 - **Native Rust controller (`agenttalk-overlay`):** instant hotkey startup,
-  memory safety, and zero Python runtime dependency.
-- **Same executable as the terminal:** controls `agenttalk-voice --events jsonl`
+  memory safety, Quickshell IPC controls (`--status`, `--set-stt`,
+  `--set-engine`), and zero Python runtime dependency.
+- **Same executable as the terminal:** controls
+  [agenttalk-voice](https://github.com/GustavoBelo/agenttalk-voice) (`--events jsonl`)
   directly (or any command set in `AGENTTALK_VOICE_CMD`), with a built-in
   `--simulate` mode for local validation.
 - **Automatic playback ducking:** lowers unrelated PipeWire/PulseAudio playback
@@ -20,6 +28,12 @@ audio-ducking session controller for
 - **Reversible Omarchy installation:** installs into XDG user directories and
   optionally manages a delimited block in `~/.config/hypr/bindings.lua` with
   clean rollback.
+
+## AgentTalk Ecosystem
+
+- [agenttalk-gateway](https://github.com/GustavoBelo/agenttalk-gateway): authenticated multi-engine voice/text gateway with Vertex/AI Studio/Codex spend and quota guards.
+- [agenttalk-voice](https://github.com/GustavoBelo/agenttalk-voice): full-duplex Rust voice client with 24 kHz live audio, distributed Whisper STT failover, and local Piper privacy.
+- **agenttalk-omarchy** (this repo): Wayland/Hyprland floating orb overlay and session controller for Omarchy.
 
 ## Requirements
 
@@ -96,4 +110,4 @@ event schema and lifecycle signals shared with `agenttalk-voice`.
 
 ## License
 
-MIT License — see [LICENSE](LICENSE) and [NOTICE](NOTICE).
+MIT License. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
