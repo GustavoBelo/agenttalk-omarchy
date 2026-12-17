@@ -11,6 +11,29 @@ ShellRoot {
     property string approvalUrl: ""
     property string errorText: ""
     property bool closing: false
+    property bool drawerOpen: false
+    property string activeEngine: ""
+    property string enginePreference: "auto"
+    property var creditRemaining: null
+    property var creditCap: null
+    property string creditStatus: ""
+    property string fallbackReason: ""
+    property string sttLocation: "auto"
+    property string sttWorker: ""
+    property var sttLatencyMs: null
+    readonly property string engineLabel: activeEngine === "gemini-live" ? "Gemini"
+        : activeEngine === "gpt-live-subscription" ? "GPT-Live"
+        : activeEngine === "local-cascade" ? "Local" : "Voice"
+    readonly property string engineColor: activeEngine === "gemini-live" ? (creditRemaining !== null && creditRemaining < 1.5 ? "#e8a94f" : "#5edac5")
+        : activeEngine === "gpt-live-subscription" ? "#9b91f4" : "#91a4b8"
+    readonly property string microText: activeEngine === "gemini-live" ? "Gemini" + (creditRemaining !== null ? " · $" + Number(creditRemaining).toFixed(2) : "")
+        : activeEngine === "local-cascade" ? "Local" + (sttWorker ? " · " + sttWorker : "") : engineLabel
+
+    function sendControl(action: string, value: string): void {
+        if (engine.running)
+            engine.write(JSON.stringify({type: "cmd", action: action, value: value}) + "\n");
+    }
+
 
     readonly property string badgeText: Quickshell.env("AGENTTALK_BADGE") || "A"
     readonly property bool usePortuguese: {
@@ -60,6 +83,7 @@ ShellRoot {
     }
 
     IpcHandler {
+        id: ipc
         target: "agenttalk"
         function toggle(): void { root.closeOverlay(); }
         function close(): void { root.closeOverlay(); }
@@ -69,8 +93,23 @@ ShellRoot {
                 state: root.state,
                 label: root.statusText,
                 message: root.errorText,
-                closing: root.closing
+                closing: root.closing,
+                engine: root.activeEngine,
+                geminiCreditRemainingUsd: root.creditRemaining,
+                geminiCreditCapUsd: root.creditCap,
+                sttLocation: root.sttLocation,
+                sttWorker: root.sttWorker
             });
+        }
+        function setSttLocation(loc: string): void {
+            if (["auto", "this-device", "omarchy", "mac"].includes(loc))
+                root.sendControl("set_stt_location", loc);
+        }
+        function setEngine(eng: string): void {
+            if (["auto", "gemini-live", "gpt-live-subscription", "local-cascade"].includes(eng)) {
+                root.enginePreference = eng;
+                root.sendControl("set_engine", eng);
+            }
         }
         function setState(newState: string, message: string): void {
             if (root.closing)
@@ -82,6 +121,7 @@ ShellRoot {
 
     Process {
         id: engine
+        stdinEnabled: true
         command: [Quickshell.env("AGENTTALK_OVERLAY_BIN") || (Quickshell.shellDir + "/../bin/agenttalk-overlay"), "--run"]
         running: Quickshell.env("AGENTTALK_OVERLAY_PREVIEW") !== "1"
         stdout: SplitParser {
@@ -90,6 +130,17 @@ ShellRoot {
                     return;
                 try {
                     const event = JSON.parse(line);
+                    if (event.type === "meta") {
+                        root.activeEngine = event.engine || "";
+                        root.creditRemaining = event.gemini_credit_remaining_usd ?? null;
+                        root.creditCap = event.gemini_credit_cap_usd ?? null;
+                        root.creditStatus = event.gemini_credit_status || "";
+                        root.fallbackReason = event.fallback_reason || "";
+                        root.sttLocation = event.stt_location || "auto";
+                        root.sttWorker = event.stt_worker || "";
+                        root.sttLatencyMs = event.stt_latency_ms ?? null;
+                        return;
+                    }
                     if (!event.state)
                         return;
                     const next = root.normalizeState(event.state);
@@ -124,12 +175,17 @@ ShellRoot {
         WlrLayershell.layer: WlrLayer.Overlay
         WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
         color: "transparent"
-        implicitWidth: root.errorText ? 216 : 124
-        implicitHeight: root.errorText ? 112 : 76
-        mask: Region { item: root.approvalUrl ? authorize : null }
+        implicitWidth: root.drawerOpen ? 296 : (root.errorText ? 216 : 124)
+        implicitHeight: content.implicitHeight
+        mask: Region {
+            Region { item: microPill }
+            Region { item: root.approvalUrl ? authorize : null }
+            Region { item: root.drawerOpen ? drawer : null }
+        }
 
         Column {
-            anchors.fill: parent
+            id: content
+            width: parent.width
             spacing: 4
 
             Rectangle {
@@ -184,6 +240,77 @@ ShellRoot {
                         root.approvalUrl = "";
                         root.state = "starting";
                         Qt.openUrlExternally(url);
+                    }
+                }
+            }
+
+            Rectangle {
+                id: microPill
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: microLabel.implicitWidth + 18
+                height: 20
+                radius: 10
+                color: "#ec171727"
+                border.width: 1
+                border.color: root.engineColor
+                Text { id: microLabel; anchors.centerIn: parent; text: root.microText; color: "#f5f3ff"; font.pixelSize: 10 }
+                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.drawerOpen = !root.drawerOpen }
+            }
+
+            Rectangle {
+                id: drawer
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: 296
+                height: drawerContents.implicitHeight + 20
+                visible: root.drawerOpen
+                radius: 10
+                color: "#f21b1b2b"
+                border.color: "#566076"
+                Column {
+                    id: drawerContents
+                    anchors { left: parent.left; right: parent.right; top: parent.top; margins: 10 }
+                    spacing: 7
+                    Text {
+                        width: parent.width
+                        color: "white"
+                        font.pixelSize: 12
+                        text: root.engineLabel + (root.creditRemaining !== null && root.creditCap !== null ? " · US$ " + Number(root.creditRemaining).toFixed(2) + " / " + Number(root.creditCap).toFixed(2) : "")
+                    }
+                    Rectangle {
+                        width: parent.width; height: 4; radius: 2; color: "#424759"
+                        Rectangle { height: parent.height; radius: 2; width: root.creditCap > 0 && root.creditRemaining !== null ? parent.width * Math.max(0, Math.min(1, root.creditRemaining / root.creditCap)) : 0; color: root.creditRemaining < 1.5 ? "#e8a94f" : "#5edac5" }
+                    }
+                    Text {
+                        width: parent.width; visible: root.fallbackReason === "gemini_credit_cap_reached"
+                        text: root.usePortuguese ? "Crédito Gemini esgotado; motor alternativo ativo." : "Gemini credit exhausted; fallback active."
+                        color: "#e8a94f"; font.pixelSize: 10; wrapMode: Text.WordWrap
+                    }
+                    Row {
+                        spacing: 4
+                        Repeater {
+                            model: [{label:"Auto", value:"auto"}, {label:"Gemini", value:"gemini-live"}, {label:"GPT-Live", value:"gpt-live-subscription"}, {label:"Local", value:"local-cascade"}]
+                            Rectangle {
+                                required property var modelData
+                                width: engineButton.implicitWidth + 14; height: 24; radius: 12
+                                color: root.enginePreference === modelData.value ? "#514b89" : "#35384a"
+                                Text { id: engineButton; anchors.centerIn: parent; text: parent.modelData.label; color: "white"; font.pixelSize: 10 }
+                                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: ipc.setEngine(parent.modelData.value) }
+                            }
+                        }
+                    }
+                    Text { color: "#d7dceb"; font.pixelSize: 11; text: "STT" + (root.sttWorker ? " · " + root.sttWorker : "") + (root.sttLatencyMs !== null ? " (" + (root.sttLatencyMs / 1000).toFixed(1) + "s)" : "") }
+                    Row {
+                        spacing: 4
+                        Repeater {
+                            model: [{label:"Auto", value:"auto"}, {label:"Local", value:"this-device"}, {label:"Omarchy", value:"omarchy"}, {label:"Mac", value:"mac"}]
+                            Rectangle {
+                                required property var modelData
+                                width: sttButton.implicitWidth + 14; height: 24; radius: 12
+                                color: root.sttLocation === modelData.value ? "#514b89" : "#35384a"
+                                Text { id: sttButton; anchors.centerIn: parent; text: parent.modelData.label; color: "white"; font.pixelSize: 10 }
+                                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: ipc.setSttLocation(parent.modelData.value) }
+                            }
+                        }
                     }
                 }
             }

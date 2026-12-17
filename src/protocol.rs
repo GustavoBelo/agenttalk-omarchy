@@ -85,6 +85,74 @@ impl StateEvent {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MetaEvent {
+    #[serde(rename = "type")]
+    pub event_type: String,
+    pub engine: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gemini_credit_remaining_usd: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gemini_credit_cap_usd: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gemini_credit_status: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fallback_reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stt_location: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stt_worker: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stt_latency_ms: Option<u64>,
+}
+
+pub fn parse_meta_line(line: &str) -> Option<MetaEvent> {
+    let event: MetaEvent = serde_json::from_str(line).ok()?;
+    (event.event_type == "meta").then_some(event)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ControlCommand {
+    #[serde(rename = "type")]
+    pub event_type: String,
+    pub action: String,
+    pub value: String,
+}
+
+impl ControlCommand {
+    pub fn new(action: &str, value: &str) -> Option<Self> {
+        let valid = match action {
+            "set_stt_location" => ["auto", "this-device", "omarchy", "mac"].contains(&value),
+            "set_engine" => [
+                "auto",
+                "gemini-live",
+                "gpt-live-subscription",
+                "local-cascade",
+            ]
+            .contains(&value),
+            _ => false,
+        };
+        valid.then(|| Self {
+            event_type: "cmd".into(),
+            action: action.into(),
+            value: value.into(),
+        })
+    }
+
+    pub fn parse(line: &str) -> Option<Self> {
+        let command: Self = serde_json::from_str(line).ok()?;
+        (command.event_type == "cmd")
+            .then(|| Self::new(&command.action, &command.value))
+            .flatten()
+    }
+
+    pub fn write_jsonl(&self, writer: &mut impl std::io::Write) -> std::io::Result<()> {
+        serde_json::to_writer(&mut *writer, self)?;
+        writeln!(writer)?;
+        writer.flush()
+    }
+}
+
 #[derive(Deserialize)]
 struct RawEvent {
     #[serde(rename = "type")]
@@ -139,6 +207,33 @@ pub fn is_allowed_auth_url(url: &str, allowed_host: Option<&str>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_meta_and_legacy_state_without_confusion() {
+        let line = r#"{"type":"meta","engine":"gemini-live","gemini_credit_remaining_usd":1.25,"stt_latency_ms":270}"#;
+        let meta = parse_meta_line(line).unwrap();
+        assert_eq!(meta.engine, "gemini-live");
+        assert_eq!(meta.gemini_credit_remaining_usd, Some(1.25));
+        assert_eq!(meta.stt_latency_ms, Some(270));
+        assert!(parse_event_line(line).is_none());
+        assert!(parse_meta_line(r#"{"state":"listening"}"#).is_none());
+        assert_eq!(
+            parse_event_line(r#"{"state":"listening"}"#).unwrap().state,
+            OverlayState::Listening
+        );
+    }
+
+    #[test]
+    fn serializes_valid_control_jsonl() {
+        let command = ControlCommand::new("set_stt_location", "mac").unwrap();
+        let mut output = Vec::new();
+        command.write_jsonl(&mut output).unwrap();
+        assert_eq!(
+            String::from_utf8(output).unwrap(),
+            "{\"type\":\"cmd\",\"action\":\"set_stt_location\",\"value\":\"mac\"}\n"
+        );
+        assert!(ControlCommand::new("set_engine", "bad").is_none());
+    }
 
     #[test]
     fn normalizes_canonical_and_alias_states() {

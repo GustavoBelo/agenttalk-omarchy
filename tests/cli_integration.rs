@@ -49,9 +49,9 @@ fn simulated_session_emits_full_lifecycle() {
     let states: Vec<String> = stdout
         .lines()
         .filter(|l| !l.trim().is_empty())
-        .map(|line| {
+        .filter_map(|line| {
             let val: serde_json::Value = serde_json::from_str(line).unwrap();
-            val["state"].as_str().unwrap().to_string()
+            val["state"].as_str().map(str::to_string)
         })
         .collect();
 
@@ -142,4 +142,86 @@ fn reversible_install_and_uninstall_scripts_work_without_python() {
     assert_eq!(fs::read_to_string(&bindings).unwrap(), original);
 
     let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn simulation_forwards_engine_and_worker_transitions() {
+    let output = Command::new(bin_path())
+        .args([
+            "--run",
+            "--simulate",
+            "--sim-step-ms",
+            "50",
+            "--sim-cycles",
+            "2",
+            "--no-duck",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let events: Vec<serde_json::Value> = stdout
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .filter(|event: &serde_json::Value| event["type"] == "meta")
+        .collect();
+    assert!(
+        events
+            .iter()
+            .any(|e| e["engine"] == "gemini-live" && e["gemini_credit_remaining_usd"] == 1.25)
+    );
+    assert!(events.iter().any(|e| e["engine"] == "gpt-live-subscription"
+        && e["fallback_reason"] == "gemini_credit_cap_reached"));
+    assert!(
+        events
+            .iter()
+            .any(|e| e["engine"] == "local-cascade" && e["stt_worker"] == "omarchy")
+    );
+    assert!(
+        events
+            .iter()
+            .any(|e| e["engine"] == "local-cascade" && e["stt_worker"] == "mac")
+    );
+}
+
+#[test]
+fn session_sends_live_controls_to_voice_stdin() {
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Stdio;
+
+    let dir = unique_temp_dir("control");
+    let script = dir.join("voice.sh");
+    let received = dir.join("received.jsonl");
+    fs::write(&script, "#!/bin/sh\nIFS= read -r command\nprintf '%s\\n' \"$command\" > \"$CONTROL_CAPTURE\"\nprintf '%s\\n' '{\"type\":\"state\",\"state\":\"closing\"}'\n").unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
+    let mut session = Command::new(bin_path())
+        .args([
+            "--run",
+            "--no-duck",
+            "--voice-cmd",
+            script.to_str().unwrap(),
+        ])
+        .env("XDG_CONFIG_HOME", dir.join("config"))
+        .env("CONTROL_CAPTURE", &received)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    session
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"{\"type\":\"cmd\",\"action\":\"set_engine\",\"value\":\"gemini-live\"}\n")
+        .unwrap();
+    assert!(session.wait_with_output().unwrap().status.success());
+    let command: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(received).unwrap()).unwrap();
+    assert_eq!(command["action"], "set_engine");
+    assert_eq!(command["value"], "gemini-live");
+    let config: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.join("config/agenttalk/voice.json")).unwrap())
+            .unwrap();
+    assert_eq!(config["voice"]["engine_preference"], "gemini-live");
+    fs::remove_dir_all(dir).unwrap();
 }

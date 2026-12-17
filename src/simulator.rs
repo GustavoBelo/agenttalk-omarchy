@@ -48,6 +48,26 @@ fn emit(format: OutputFormat, state: OverlayState, message: Option<&str>) {
     let _ = out.flush();
 }
 
+fn simulated_meta(index: usize) -> serde_json::Value {
+    match index % 5 {
+        0 => {
+            serde_json::json!({"type":"meta", "engine":"gemini-live", "gemini_credit_remaining_usd":8.42, "gemini_credit_cap_usd":9.0, "gemini_credit_status":"ok", "stt_location":"auto", "stt_worker":"omarchy", "stt_latency_ms":270})
+        }
+        1 => {
+            serde_json::json!({"type":"meta", "engine":"gemini-live", "gemini_credit_remaining_usd":1.25, "gemini_credit_cap_usd":9.0, "gemini_credit_status":"warn", "stt_location":"auto", "stt_worker":"omarchy", "stt_latency_ms":270})
+        }
+        2 => {
+            serde_json::json!({"type":"meta", "engine":"gpt-live-subscription", "gemini_credit_remaining_usd":0.0, "gemini_credit_cap_usd":9.0, "gemini_credit_status":"exhausted", "fallback_reason":"gemini_credit_cap_reached", "stt_location":"auto", "stt_worker":"omarchy", "stt_latency_ms":270})
+        }
+        3 => {
+            serde_json::json!({"type":"meta", "engine":"local-cascade", "gemini_credit_remaining_usd":0.0, "gemini_credit_cap_usd":9.0, "stt_location":"auto", "stt_worker":"omarchy", "stt_latency_ms":270})
+        }
+        _ => {
+            serde_json::json!({"type":"meta", "engine":"local-cascade", "gemini_credit_remaining_usd":0.0, "gemini_credit_cap_usd":9.0, "stt_location":"auto", "stt_worker":"mac", "stt_latency_ms":2200})
+        }
+    }
+}
+
 fn sleep_interruptible(duration: Duration) -> bool {
     let deadline = Instant::now() + duration;
     while !STOP_REQUESTED.load(Ordering::SeqCst) {
@@ -93,10 +113,15 @@ pub fn run(config: SimulatorConfig) -> i32 {
     ];
 
     let mut completed: u64 = 0;
+    let mut meta_index = 0;
     while !STOP_REQUESTED.load(Ordering::SeqCst) {
         for state in CYCLE_STATES {
             if STOP_REQUESTED.load(Ordering::SeqCst) {
                 break;
+            }
+            if config.format == OutputFormat::Jsonl {
+                println!("{}", simulated_meta(meta_index));
+                meta_index += 1;
             }
             emit(config.format, state, None);
             if sleep_interruptible(step) {

@@ -12,6 +12,8 @@ enum Mode {
     Run,
     Toggle,
     Status,
+    SetStt(String),
+    SetEngine(String),
     Browser(String),
     SimulateEngine {
         format: OutputFormat,
@@ -37,6 +39,8 @@ Usage: agenttalk-overlay [mode] [options]
 Modes:
   --toggle               Toggle the Quickshell overlay via IPC (or launch it)
   --status               Query running overlay status via Quickshell IPC
+  --set-stt <location>   Set STT location on the running overlay
+  --set-engine <engine>  Set the engine on the running overlay
   --run                  Run the voice session controller (default)
   --simulate-engine      Run the built-in simulated voice executable directly
   --browser <url>        Internal BROWSER hook for HTTPS auth URLs
@@ -93,6 +97,8 @@ fn run_cli() -> Result<i32, String> {
             }
             "--toggle" => mode = Some(Mode::Toggle),
             "--status" => mode = Some(Mode::Status),
+            "--set-stt" => mode = Some(Mode::SetStt(next_arg(&mut args, "--set-stt")?)),
+            "--set-engine" => mode = Some(Mode::SetEngine(next_arg(&mut args, "--set-engine")?)),
             "--run" => mode = Some(Mode::Run),
             "--browser" => {
                 let url = next_arg(&mut args, "--browser")?;
@@ -164,6 +170,8 @@ fn run_cli() -> Result<i32, String> {
         Mode::Run => session::run_session(&config),
         Mode::Toggle => session::toggle_overlay(&config),
         Mode::Status => session::query_status(),
+        Mode::SetStt(value) => session::send_ipc_command("set_stt_location", &value),
+        Mode::SetEngine(value) => session::send_ipc_command("set_engine", &value),
         Mode::Browser(url) => session::run_browser_helper(&url),
         Mode::SimulateEngine { format } => {
             let step_ms = config

@@ -126,8 +126,7 @@ impl<R: PactlRunner> AudioDucking<R> {
             return true;
         }
         let node = stream.prop_str("node.name");
-        if node == "echo-cancel-playback"
-            || self.node_prefixes.iter().any(|p| node.starts_with(p))
+        if node == "echo-cancel-playback" || self.node_prefixes.iter().any(|p| node.starts_with(p))
         {
             return true;
         }

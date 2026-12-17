@@ -110,10 +110,7 @@ pub fn install_binding(bindings_path: &Path, opts: &BindOptions) -> Result<Strin
             .map_err(|e| format!("Failed to create {}: {e}", parent.display()))?;
     }
     if bindings_path.exists() {
-        let mut backup_name = bindings_path
-            .file_name()
-            .unwrap_or_default()
-            .to_os_string();
+        let mut backup_name = bindings_path.file_name().unwrap_or_default().to_os_string();
         backup_name.push(".agenttalk.bak");
         let backup_path = bindings_path.with_file_name(backup_name);
         if !backup_path.exists() {
@@ -133,7 +130,10 @@ pub fn install_binding(bindings_path: &Path, opts: &BindOptions) -> Result<Strin
 
 pub fn uninstall_binding(bindings_path: &Path, dry_run: bool) -> Result<String, String> {
     if !bindings_path.exists() {
-        return Ok(format!("{} not found; nothing to restore.", bindings_path.display()));
+        return Ok(format!(
+            "{} not found; nothing to restore.",
+            bindings_path.display()
+        ));
     }
     let original = fs::read_to_string(bindings_path)
         .map_err(|e| format!("Failed to read {}: {e}", bindings_path.display()))?;

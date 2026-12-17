@@ -1,7 +1,9 @@
 //! Overlay controller, Quickshell IPC wrapper, and voice session runner.
 
 use std::env;
+use std::fs::{self, OpenOptions};
 use std::io::{self, BufRead, BufReader, Write};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -11,7 +13,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::ducking::{AudioDucking, DEFAULT_APP_ID, DEFAULT_DUCK_FACTOR};
-use crate::protocol::{OverlayState, StateEvent, is_allowed_auth_url, parse_event_line};
+use crate::protocol::{
+    ControlCommand, OverlayState, StateEvent, is_allowed_auth_url, parse_event_line,
+    parse_meta_line,
+};
 
 pub const AUTH_MARKER: &str = "AGENTTALK_OVERLAY_AUTH ";
 
@@ -129,9 +134,9 @@ pub fn shell_split(input: &str) -> Result<Vec<String>, String> {
 
 fn shell_quote(arg: &str) -> String {
     if !arg.is_empty()
-        && arg
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '/' | ':' | '%' | '='))
+        && arg.chars().all(|c| {
+            c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '/' | ':' | '%' | '=')
+        })
     {
         return arg.to_string();
     }
@@ -189,8 +194,8 @@ pub fn resolve_shell_qml() -> Result<PathBuf, String> {
 pub fn build_voice_command(config: &SessionConfig) -> Result<Vec<String>, String> {
     let simulate = config.simulate || env::var("AGENTTALK_SIMULATE").ok().as_deref() == Some("1");
     if simulate {
-        let exe = env::current_exe()
-            .map_err(|e| format!("Failed to resolve current executable: {e}"))?;
+        let exe =
+            env::current_exe().map_err(|e| format!("Failed to resolve current executable: {e}"))?;
         let mut cmd = vec![
             exe.to_string_lossy().into_owned(),
             "--simulate-engine".to_string(),
@@ -253,6 +258,90 @@ fn terminate_process_group(child: &mut Child, pgid: i32) {
     let _ = child.wait();
 }
 
+fn voice_config_path() -> Result<PathBuf, String> {
+    if let Some(dir) = env::var_os("XDG_CONFIG_HOME").filter(|p| !p.is_empty()) {
+        return Ok(PathBuf::from(dir).join("agenttalk/voice.json"));
+    }
+    env::var_os("HOME")
+        .map(|home| PathBuf::from(home).join(".config/agenttalk/voice.json"))
+        .ok_or_else(|| "HOME is not set".to_string())
+}
+
+fn update_voice_config(path: &Path, command: &ControlCommand) -> Result<(), String> {
+    let mut config: serde_json::Value = match fs::read(path) {
+        Ok(contents) => {
+            serde_json::from_slice(&contents).map_err(|e| format!("Invalid voice config: {e}"))?
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => serde_json::json!({}),
+        Err(e) => return Err(format!("Cannot read voice config: {e}")),
+    };
+    let (section, key) = match command.action.as_str() {
+        "set_stt_location" => ("stt", "location"),
+        "set_engine" => ("voice", "engine_preference"),
+        _ => return Err("Invalid command".into()),
+    };
+    let object = config
+        .as_object_mut()
+        .ok_or("Voice config must be an object")?;
+    let group = object
+        .entry(section)
+        .or_insert_with(|| serde_json::json!({}));
+    group
+        .as_object_mut()
+        .ok_or("Voice config section must be an object")?
+        .insert(key.into(), command.value.clone().into());
+    let dir = path.parent().ok_or("Invalid voice config path")?;
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let mode = fs::metadata(path)
+        .map(|m| m.permissions().mode() & 0o777)
+        .unwrap_or(0o600);
+    let contents = serde_json::to_vec_pretty(&config).map_err(|e| e.to_string())?;
+    static NEXT_TEMP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    for _ in 0..100 {
+        let temp = dir.join(format!(
+            ".voice.json.{}.{}.tmp",
+            std::process::id(),
+            NEXT_TEMP.fetch_add(1, Ordering::Relaxed)
+        ));
+        let mut file = match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(mode)
+            .open(&temp)
+        {
+            Ok(file) => file,
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e.to_string()),
+        };
+        let result = (|| -> io::Result<()> {
+            file.set_permissions(fs::Permissions::from_mode(mode))?;
+            file.write_all(&contents)?;
+            file.write_all(b"\n")?;
+            file.sync_all()?;
+            fs::rename(&temp, path)
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(&temp);
+        }
+        return result.map_err(|e| format!("Cannot update voice config: {e}"));
+    }
+    Err("Cannot create temporary voice config".into())
+}
+
+fn forward_controls(reader: impl BufRead, mut writer: impl Write, config_path: &Path) {
+    for line in reader.lines() {
+        let Ok(line) = line else { break };
+        let Some(command) = ControlCommand::parse(&line) else {
+            continue;
+        };
+        if let Err(error) = update_voice_config(config_path, &command)
+            .and_then(|()| command.write_jsonl(&mut writer).map_err(|e| e.to_string()))
+        {
+            eprintln!("AgentTalk control failed: {error}");
+        }
+    }
+}
+
 pub fn run_session(config: &SessionConfig) -> i32 {
     STOP_REQUESTED.store(false, Ordering::SeqCst);
     // SAFETY: handle_stop_signal only performs an async-signal-safe atomic store.
@@ -287,7 +376,7 @@ pub fn run_session(config: &SessionConfig) -> i32 {
     let mut command = Command::new(&voice_cmd[0]);
     command
         .args(&voice_cmd[1..])
-        .stdin(Stdio::null())
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .env("BROWSER", browser_hook)
@@ -321,6 +410,13 @@ pub fn run_session(config: &SessionConfig) -> i32 {
         }
     };
 
+    let child_stdin = child.stdin.take().expect("child stdin was piped");
+    match voice_config_path() {
+        Ok(path) => {
+            thread::spawn(move || forward_controls(io::stdin().lock(), child_stdin, &path));
+        }
+        Err(error) => eprintln!("AgentTalk control unavailable: {error}"),
+    }
     let child_pgid = child.id() as i32;
     let stdout = child.stdout.take().expect("child stdout was piped");
 
@@ -383,6 +479,12 @@ pub fn run_session(config: &SessionConfig) -> i32 {
             continue;
         }
 
+        if let Some(meta) = parse_meta_line(&line) {
+            if let Ok(json) = serde_json::to_string(&meta) {
+                println!("{json}");
+            }
+            continue;
+        }
         let Some(event) = parse_event_line(&line) else {
             continue;
         };
@@ -413,7 +515,8 @@ pub fn run_session(config: &SessionConfig) -> i32 {
             .and_then(|s| s.code())
             .unwrap_or(0);
         if code != 0 {
-            let msg = last_error.unwrap_or_else(|| format!("Voice session exited with code {code}."));
+            let msg =
+                last_error.unwrap_or_else(|| format!("Voice session exited with code {code}."));
             emit_event(&StateEvent::new(OverlayState::Error).with_message(msg));
             return code;
         }
@@ -473,6 +576,37 @@ pub fn toggle_overlay(config: &SessionConfig) -> i32 {
     1
 }
 
+pub fn send_ipc_command(action: &str, value: &str) -> i32 {
+    let Some(command) = ControlCommand::new(action, value) else {
+        eprintln!("Invalid value for {action}: {value}");
+        return 2;
+    };
+    let shell = match resolve_shell_qml() {
+        Ok(path) => path,
+        Err(error) => {
+            eprintln!("{error}");
+            return 1;
+        }
+    };
+    let method = if command.action == "set_engine" {
+        "setEngine"
+    } else {
+        "setSttLocation"
+    };
+    match Command::new("qs")
+        .arg("-p")
+        .arg(shell)
+        .args(["ipc", "call", "agenttalk", method, value])
+        .status()
+    {
+        Ok(status) if status.success() => 0,
+        _ => {
+            eprintln!("Could not send command to the overlay");
+            1
+        }
+    }
+}
+
 pub fn query_status() -> i32 {
     let shell_qml = match resolve_shell_qml() {
         Ok(path) => path,
@@ -512,9 +646,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn controls_update_config_and_forward_jsonl() {
+        let dir = env::temp_dir().join(format!("agenttalk-control-test-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("voice.json");
+        fs::write(
+            &path,
+            r#"{"other":{"preserve":true},"stt":{"model":"keep"},"voice":{"mode":"auto"}}"#,
+        )
+        .unwrap();
+        let input = concat!(
+            "{\"type\":\"cmd\",\"action\":\"set_stt_location\",\"value\":\"mac\"}\n",
+            "{\"type\":\"cmd\",\"action\":\"set_engine\",\"value\":\"local-cascade\"}\n",
+            "{\"type\":\"cmd\",\"action\":\"set_engine\",\"value\":\"invalid\"}\n"
+        );
+        let mut output = Vec::new();
+        forward_controls(io::Cursor::new(input), &mut output, &path);
+        let config: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(config["other"]["preserve"], true);
+        assert_eq!(config["stt"]["model"], "keep");
+        assert_eq!(config["stt"]["location"], "mac");
+        assert_eq!(config["voice"]["mode"], "auto");
+        assert_eq!(config["voice"]["engine_preference"], "local-cascade");
+        assert_eq!(String::from_utf8(output).unwrap().lines().count(), 2);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn splits_quoted_voice_commands() {
-        let parts = shell_split(r#"agenttalk-voice --config "/tmp/my config.json" --events 'jsonl'"#)
-            .unwrap();
+        let parts =
+            shell_split(r#"agenttalk-voice --config "/tmp/my config.json" --events 'jsonl'"#)
+                .unwrap();
         assert_eq!(
             parts,
             vec![
